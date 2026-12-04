@@ -46,7 +46,7 @@ ghfs -r /tmp/ghfs-test -l 127.0.0.1:8080 -U --global-mkdir --global-delete -A &
 cd mcp && go test ./...
 ```
 
-GHFS is read-only by default. Omitting `-U --global-mkdir --global-delete -A` gives HTTP 400 on the write tests rather than a connection error.
+GHFS is read-only by default. Omitting `-U --global-mkdir --global-delete -A` gives HTTP 403 on the write tests rather than a connection error.
 
 The tests run in source order and share state: `TestMkdir` creates `/ttt/_test_mcp_dir/`, later tests use what `TestUpload` put there, and `TestDelete` removes it. Running one test alone with `-run` usually fails with HTTP 404, so include its setup and teardown:
 
@@ -58,7 +58,7 @@ go test -v ./server -run '^(TestMkdir|TestUpload|TestRead|TestDelete)$'
 
 - Every request to GHFS sends `Accept: application/json`; without it the server returns its HTML browser UI. The one exception is fetching a file's content in `ghfs_read`, where the header would return the file's metadata instead.
 - Build GHFS URLs with `urlFor`, which percent-encodes the path. A raw path breaks on names containing `?`, `#` or `%`.
-- `mkdir` and `delete` are urlencoded, `upload` is multipart. Sending the wrong encoding returns HTTP 200 and `{"success":true}` while doing nothing.
+- `mkdir` and `delete` are urlencoded, `upload` is multipart. Sending the wrong encoding returns HTTP 400 and does nothing.
 - Uploads with a `/` in the path use the `dirfile` form field, which creates intermediate directories. `file` strips the path entirely.
 
 `skills/ghfs-client/SKILL.md` covers these in full; read it before touching `mcp/server/ghfs.go`.

@@ -17,7 +17,7 @@ Two rules cover most mistakes:
 - **Send `Accept: application/json` on every request.** Without it the server
   returns the HTML browser UI.
 - **Match the body encoding to the operation.** `mkdir` and `delete` are
-  urlencoded; `upload` is multipart. Getting this wrong reports success and does
+  urlencoded; `upload` is multipart. Getting this wrong returns HTTP 400 and does
   nothing.
 
 ## Finding the server and what it allows
@@ -31,8 +31,13 @@ Every listing carries `canUpload`, `canMkdir`, `canDelete`, and `canArchive` for
 that exact directory. **Read them before attempting a write.** They vary per
 directory, so check the directory you intend to write to, not the root.
 
-Scoped flags cover the whole subtree under their path. A `false` here is fixed
-only by restarting the server with a different flag. It
+They also depend on who is asking. Per-user flags such as `--upload-user` grant
+an operation only to named users, so a request without credentials sees
+`false`. If you were given a username and password, list again with
+`curl -u name:password` before concluding the operation is unavailable.
+
+Scoped flags cover the whole subtree under their path. Otherwise a `false` is
+fixed only by restarting the server with a different flag. It
 cannot be worked around with a different request. Tell whoever runs the server
 which flag is missing:
 
@@ -85,8 +90,11 @@ A plain GET on the file's URL, without `Accept: application/json`; with it, GHFS
 returns the file's metadata instead of its content.
 
 ```bash
-curl -s -o report.pdf "$BASE/reports/report.pdf"
+curl -sf -o report.pdf "$BASE/reports/report.pdf"
 ```
+
+`-f` makes curl exit non-zero on an HTTP error. Without it, the error page is
+saved under the file's name and curl still exits 0.
 
 A listing gives only each entry's `name`, so the URL is the directory URL plus
 the name, percent-encoded: `a?b.txt` becomes `a%3Fb.txt`, `e f.txt` becomes
@@ -145,7 +153,7 @@ returns HTTP 500 with `{"success":false}` and writes nothing. A `dirfile` path
 into directories that already exist needs only `canUpload`.
 
 Post to a directory that already exists and encode the new subdirectories in the
-filename. Posting to a URL whose directory does not exist yet returns HTTP 400,
+filename. Posting to a URL whose directory does not exist yet returns HTTP 404,
 whatever field name you use.
 
 One request may carry many parts, and may mix `file` and `dirfile`. Uploading a
@@ -168,25 +176,26 @@ formats. Add `name=` parameters to archive only certain entries, and give the
 flag a value to set the download filename.
 
 ```bash
-curl -s -o reports.zip "$BASE/reports/?zip"
-curl -s -o q1.zip      "$BASE/reports/?zip=q1.zip&name=2024"
+curl -sf -o reports.zip "$BASE/reports/?zip"
+curl -sf -o q1.zip      "$BASE/reports/?zip=q1.zip&name=2024"
 ```
+
+A denied archive returns HTTP 403 with a page, not an archive, so keep `-f`.
 
 ## Confirming an operation actually happened
 
-GHFS reports failure inconsistently, so trust the HTTP status and a follow-up
-listing rather than the response body.
+Trust the HTTP status, then confirm with a follow-up listing. Write operations
+answer with `{"success":true}` or `{"success":false}`; the body carries no error
+message, so the status is what tells failures apart:
 
-- A successful write returns `{"success":true}`.
-- **A `mkdir` or `delete` sent as multipart instead of urlencoded also returns
-  HTTP 200 and `{"success":true}`, and does nothing at all.** Checking the body
-  will not catch this. Use `--data`, never `-F`, for these two operations.
-- A denied operation returns HTTP 400. For `upload`, `mkdir`, and `delete` the
-  body is an ordinary directory listing with no `success` field in it; a denied
-  archive returns HTML. Neither shape contains an error message worth parsing.
-- Deleting a name that does not exist returns `{"success":true}`.
-- A `dirfile` upload that would create a directory without mkdir permission
-  returns HTTP 500 and `{"success":false}`.
+| Status | Meaning |
+|---|---|
+| 200 | Done. Deleting a name that does not exist also returns 200. |
+| 400 | Malformed request: `mkdir` or `delete` without a urlencoded `name` field, for example sent with `-F`. Nothing was done. |
+| 403 | Not permitted: the operation is not enabled for that directory or for the credentials sent. Retrying the same request will not help. |
+| 404 | The directory in the URL does not exist. |
+| 405 | Not a POST. The response carries `Allow: POST`. |
+| 500 | The write failed on the server, including a `dirfile` upload that would create a directory without mkdir permission. |
 
 After any write, re-list the directory and confirm the expected entry.
 
@@ -205,11 +214,12 @@ of HTML and 782 bytes of JSON.
 | Mistake | What happens | Fix |
 |---|---|---|
 | `?json` query parameter | HTML comes back; there is no such flag | `Accept: application/json` header |
-| `-F name=x` for mkdir or delete | HTTP 200, `{"success":true}`, nothing created | `--data 'name=x'` |
+| `-F name=x` for mkdir or delete | HTTP 400, `{"success":false}`, nothing created | `--data 'name=x'` |
 | `file` field with a `/` in the filename | path stripped, file lands flat | use `dirfile` |
 | `innerdirfile` to keep the full path | first path segment silently dropped | use `dirfile` |
 | `dirfile` into new directories with `canMkdir` false | HTTP 500, nothing written | ask for mkdir to be enabled, or upload only into existing directories |
-| POST to a not-yet-existing directory | HTTP 400 | POST to the parent, put the subpath in the filename |
-| Treating HTTP 400 as a bad request to retry | it usually means the operation is not permitted there | check `can*` in the listing; if false, the server has to be restarted with the flag |
+| POST to a not-yet-existing directory | HTTP 404 | POST to the parent, put the subpath in the filename |
+| Retrying an HTTP 403 unchanged | it fails the same way; the operation is not enabled there | check `can*` in the listing; if the server has users, send their credentials; otherwise the server has to be restarted with the flag |
+| `curl -o` without `-f` | an HTTP error page is saved under the target name, exit code 0 | add `-f` |
 | `Accept: application/json` when downloading a file | returns the file's metadata, not its content | omit the header for file downloads |
 | `?`, `#`, `%` or a space left raw in a file URL | HTTP 404 or 400, or curl refuses the URL | percent-encode the name |

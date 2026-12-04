@@ -12,7 +12,7 @@ are two skills:
 
 - `skills/ghfs-client/` drives a running server over its HTTP API: listing,
   uploading, creating directories, deleting, and archiving — including the
-  failure modes that silently report success.
+  failure modes that are easy to misread.
 - `skills/ghfs-server/` installs GHFS and starts an instance with the right
   permissions, listen address, and TLS.
 

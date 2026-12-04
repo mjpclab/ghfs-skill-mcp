@@ -77,8 +77,8 @@ BASE=http://127.0.0.1:8080
 curl -s -H 'Accept: application/json' "$BASE/reports/"
 ```
 
-Returns `subItems`, each with `name`, `isDir`, `size`, and `modTime`, plus the
-`can*` permission flags for that directory.
+Returns `subItems`, each with `name`, `isDir`, `size`, `modTime`, and `url`,
+plus the `can*` permission flags for that directory.
 
 Sort keys: `n` name, `e` extension, `s` size, `t` time, `_` unsorted. Uppercase
 reverses. A leading `/` puts directories first, a trailing `/` puts them last.
@@ -96,14 +96,15 @@ curl -sf -o report.pdf "$BASE/reports/report.pdf"
 `-f` makes curl exit non-zero on an HTTP error. Without it, the error page is
 saved under the file's name and curl still exits 0.
 
-A listing gives only each entry's `name`, so the URL is the directory URL plus
-the name, percent-encoded: `a?b.txt` becomes `a%3Fb.txt`, `e f.txt` becomes
-`e%20f.txt`. Left unencoded, `?` and `#` cut the path short (HTTP 404), `%` is
-read as an escape (HTTP 400), and curl rejects a space outright. To encode a
-name:
+Take the URL from the entry's `url` rather than from its `name`. It is already
+percent-encoded, e.g. `./a%3Fb.txt` for `a?b.txt`, and is relative to the URL
+you listed. List with a trailing `/`, and the entry's URL is that URL followed
+by `url`:
 
 ```bash
-python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$name"
+url=$(curl -s -H 'Accept: application/json' "$BASE/reports/" |
+  jq -r '.subItems[] | select(.name == "a?b.txt") | .url')
+curl -sf -o 'a?b.txt' "$BASE/reports/$url"
 ```
 
 ### Create directories
@@ -222,4 +223,4 @@ of HTML and 782 bytes of JSON.
 | Retrying an HTTP 403 unchanged | it fails the same way; the operation is not enabled there | check `can*` in the listing; if the server has users, send their credentials; otherwise the server has to be restarted with the flag |
 | `curl -o` without `-f` | an HTTP error page is saved under the target name, exit code 0 | add `-f` |
 | `Accept: application/json` when downloading a file | returns the file's metadata, not its content | omit the header for file downloads |
-| `?`, `#`, `%` or a space left raw in a file URL | HTTP 404 or 400, or curl refuses the URL | percent-encode the name |
+| `?`, `#`, `%` or a space left raw in a file URL | HTTP 404 or 400, or curl refuses the URL | use the entry's `url` |
